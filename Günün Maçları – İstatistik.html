@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Günün Maçları – İstatistik</title>
+<style>
+:root{--bg:#f6f7f9;--c:#fff;--t:#111;--m:#667;--a:#0a7d3c;--b:#e3e5ea}
+@media(prefers-color-scheme:dark){:root{--bg:#111418;--c:#1b1f26;--t:#eee;--m:#99a;--a:#3ddc84;--b:#2a303a}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--t);padding:12px;max-width:720px;margin:auto}
+h1{font-size:20px;margin:6px 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+input,select,button{font:inherit;padding:9px;border-radius:8px;border:1px solid var(--b);background:var(--c);color:var(--t)}
+input{flex:1;min-width:140px}button{background:var(--a);color:#fff;border:0;font-weight:600}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;margin:10px 0}
+.fx{display:flex;justify-content:space-between;align-items:center;cursor:pointer}
+.m{color:var(--m);font-size:13px}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
+th,td{padding:6px 4px;text-align:center;border-bottom:1px solid var(--b)}th:first-child,td:first-child{text-align:left}
+.st{font-size:12px;color:var(--m);margin:6px 0}
+</style></head><body>
+<h1>⚽ Günün Maçları – Sezon İstatistikleri</h1>
+<div class="row"><input id="key" type="password" placeholder="API-Football anahtarı (api-sports.io)"></div>
+<div class="row">
+<input id="date" type="date">
+<select id="lg"><option value="">Tüm ligler</option><option value="39">Premier League</option><option value="203">Süper Lig</option><option value="140">La Liga</option><option value="135">Serie A</option><option value="78">Bundesliga</option><option value="61">Ligue 1</option><option value="2">Şampiyonlar Ligi</option><option value="3">Avrupa Ligi</option></select>
+<select id="n"><option value="5">Korner: son 5 maç</option><option value="3">son 3</option><option value="8">son 8</option></select>
+<button id="go">Getir</button></div>
+<div class="st" id="st"></div><div id="out"></div>
+<script>
+const $=id=>document.getElementById(id);
+const BASE='https://v3.football.api-sports.io';
+try{$('key').value=localStorage.getItem('afkey')||''}catch(e){}
+$('date').value=new Date().toLocaleDateString('sv');
+const season=d=>{const x=new Date(d);return x.getMonth()>=6?x.getFullYear():x.getFullYear()-1};
+async function api(p){
+  const r=await fetch(BASE+p,{headers:{'x-apisports-key':$('key').value.trim()}});
+  const j=await r.json();
+  if(j.errors&&Object.keys(j.errors).length&&!Array.isArray(j.errors))throw new Error(Object.values(j.errors).join(' | '));
+  return j.response||[];
+}
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const avg=(a,n)=>n?(a/n).toFixed(2):'–';
+$('go').onclick=async()=>{
+  try{localStorage.setItem('afkey',$('key').value.trim())}catch(e){}
+  $('out').innerHTML='';$('st').textContent='Maçlar getiriliyor…';
+  try{
+    const d=$('date').value,lg=$('lg').value;
+    let q=`/fixtures?date=${d}&timezone=Europe/Istanbul`;
+    if(lg)q+=`&league=${lg}&season=${season(d)}`;
+    const fx=await api(q);
+    $('st').textContent=fx.length?`${fx.length} maç bulundu. İstatistik için maça dokunun.`:'Bu tarihte maç bulunamadı.';
+    fx.forEach(f=>{
+      const el=document.createElement('div');el.className='card';
+      const t=new Date(f.fixture.date).toLocaleTimeString('tr',{hour:'2-digit',minute:'2-digit'});
+      el.innerHTML=`<div class="fx"><div><b>${f.teams.home.name}</b> – <b>${f.teams.away.name}</b><div class="m">${f.league.name} · ${t}</div></div><span>▾</span></div><div class="det"></div>`;
+      el.querySelector('.fx').onclick=()=>load(f,el.querySelector('.det'));
+      $('out').appendChild(el);
+    });
+  }catch(e){$('st').textContent='Hata: '+e.message}
+};
+async function teamStats(id,s,N){
+  const all=(await api(`/fixtures?team=${id}&season=${s}&status=FT`)).sort((a,b)=>a.fixture.timestamp-b.fixture.timestamp);
+  const goals=sum(all.map(x=>(x.goals.home||0)+(x.goals.away||0)));
+  const ht=sum(all.map(x=>(x.score.halftime.home||0)+(x.score.halftime.away||0)));
+  let corners=0,cn=0;
+  for(const x of all.slice(-N)){
+    try{const st=await api(`/fixtures/statistics?fixture=${x.fixture.id}`);
+      const c=sum(st.map(t=>Number((t.statistics.find(i=>i.type==='Corner Kicks')||{}).value)||0));
+      corners+=c;cn++;}catch(e){}
+  }
+  return{n:all.length,goals,ht,corners,cn};
+}
+async function load(f,box){
+  if(box.dataset.done){box.style.display=box.style.display==='none'?'':'none';return}
+  box.dataset.done=1;box.textContent='Yükleniyor…';
+  try{
+    const s=season(f.fixture.date),N=+$('n').value;
+    const [h,a]=await Promise.all([teamStats(f.teams.home.id,s,N),teamStats(f.teams.away.id,s,N)]);
+    const row=(nm,r)=>`<tr><td>${nm}</td><td>${r.n}</td><td>${r.goals} <span class="m">(${avg(r.goals,r.n)})</span></td><td>${r.ht} <span class="m">(${avg(r.ht,r.n)})</span></td><td>${avg(r.corners,r.cn)}</td></tr>`;
+    box.innerHTML=`<table><tr><th>Takım</th><th>Maç</th><th>Toplam gol</th><th>İlk yarı gol</th><th>Korner/maç*</th></tr>${row(f.teams.home.name,h)}${row(f.teams.away.name,a)}</table><div class="st">${s}/${s+1} sezonu, parantez içi maç başına ortalama. *Korner: iki takımın toplamı, son ${N} maç.</div>`;
+  }catch(e){box.textContent='Hata: '+e.message;delete box.dataset.done}
+}
+</script></body></html>
